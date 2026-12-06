@@ -1,0 +1,216 @@
+<aside class="sidebar" aria-label="Notebooks and filters">
+    <div class="sidebar-header">
+        <div class="brand">
+            <div class="brand-mark">J</div>
+            <span class="brand-name">JustNotes</span>
+        </div>
+        <button type="button"
+                class="icon-btn"
+                @onclick="OnToggleTheme"
+                title="@(Theme == ThemeMode.Light ? "Switch to dark mode" : "Switch to light mode")"
+                aria-label="Toggle color theme">
+            <Icon Name="@(Theme == ThemeMode.Light ? "moon" : "sun")" Size="16" />
+        </button>
+    </div>
+
+    <button type="button" class="primary-btn" @onclick="OnNewNote">
+        <Icon Name="plus" Size="16" />
+        New Note
+    </button>
+
+    <button type="button" class="quick-search-btn" @onclick="OnOpenSearch">
+        <span class="quick-search-left">
+            <Icon Name="search" Size="14" />
+            Quick search...
+        </span>
+        <span class="kbd">Ctrl K</span>
+    </button>
+
+    <div class="sidebar-section">
+        <div class="sidebar-section-header">
+            <span>Library</span>
+        </div>
+        <button type="button"
+                class="nav-item @(Filter.Type == SidebarFilterType.All ? "active" : "")"
+                @onclick="() => OnSelectFilter.InvokeAsync(new SidebarFilter(SidebarFilterType.All))">
+            <span class="nav-item-left">
+                <Icon Name="file-text" Size="15" />
+                <span class="nav-item-label">All Notes</span>
+            </span>
+            <span class="nav-count">@ActiveNotesCount</span>
+        </button>
+
+        <button type="button"
+                class="nav-item @(Filter.Type == SidebarFilterType.Pinned ? "active" : "")"
+                @onclick="() => OnSelectFilter.InvokeAsync(new SidebarFilter(SidebarFilterType.Pinned))">
+            <span class="nav-item-left">
+                <Icon Name="pin" Size="15" />
+                <span class="nav-item-label">Pinned</span>
+            </span>
+            <span class="nav-count">@PinnedCount</span>
+        </button>
+
+        <button type="button"
+                class="nav-item @(Filter.Type == SidebarFilterType.Trash ? "active" : "")"
+                @onclick="() => OnSelectFilter.InvokeAsync(new SidebarFilter(SidebarFilterType.Trash))">
+            <span class="nav-item-left">
+                <Icon Name="trash" Size="15" />
+                <span class="nav-item-label">Trash</span>
+            </span>
+            <span class="nav-count">@TrashCount</span>
+        </button>
+    </div>
+
+    <div class="sidebar-section">
+        <div class="sidebar-section-header">
+            <span>Folders</span>
+            <button type="button"
+                    class="icon-btn"
+                    style="width: 22px; height: 22px;"
+                    @onclick="ToggleAddingFolder"
+                    title="New folder"
+                    aria-label="New folder">
+                <Icon Name="folder-plus" Size="14" />
+            </button>
+        </div>
+
+        @if (_addingFolder)
+        {
+            <form class="new-folder-form" @onsubmit="SubmitFolderAsync">
+                <input type="text"
+                       class="new-folder-input"
+                       placeholder="Folder name..."
+                       @bind="_folderName"
+                       @bind:event="oninput"
+                       autofocus />
+                <button type="button"
+                        class="icon-btn"
+                        style="width: 26px; height: 26px;"
+                        @onclick="CancelAddingFolder"
+                        aria-label="Cancel folder">
+                    <Icon Name="x" Size="13" />
+                </button>
+            </form>
+        }
+
+        @foreach (var folder in Folders)
+        {
+            var count = Notes.Count(n => !n.Trashed && n.FolderId == folder.Id);
+            var isActive = Filter.Type == SidebarFilterType.Folder && Filter.FolderId == folder.Id;
+            <div class="folder-row" @key="folder.Id">
+                <button type="button"
+                        class="nav-item @(isActive ? "active" : "")"
+                        @onclick="() => OnSelectFilter.InvokeAsync(new SidebarFilter(SidebarFilterType.Folder, FolderId: folder.Id))">
+                    <span class="nav-item-left">
+                        <span class="folder-dot" style="background-color: @folder.Color;"></span>
+                        <span class="nav-item-label">@folder.Name</span>
+                    </span>
+                    <span class="nav-count">@count</span>
+                </button>
+                <button type="button"
+                        class="folder-delete-btn"
+                        title="Delete @folder.Name"
+                        aria-label="Delete folder @folder.Name"
+                        @onclick="() => OnDeleteFolder.InvokeAsync(folder.Id)">
+                    <Icon Name="x" Size="12" />
+                </button>
+            </div>
+        }
+    </div>
+
+    @if (Tags.Count > 0)
+    {
+        <div class="sidebar-section">
+            <div class="sidebar-section-header">
+                <span>Tags</span>
+            </div>
+            <div class="tag-cloud">
+                @foreach (var item in Tags)
+                {
+                    var isActive = Filter.Type == SidebarFilterType.Tag && Filter.Tag == item.Tag;
+                    <button type="button"
+                            @key="item.Tag"
+                            class="tag-pill @(isActive ? "active" : "")"
+                            @onclick="() => OnSelectFilter.InvokeAsync(new SidebarFilter(SidebarFilterType.Tag, Tag: item.Tag))">
+                        <Icon Name="hash" Size="11" />
+                        @item.Tag
+                        <span style="opacity: 0.65;">@item.Count</span>
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="sidebar-footer">
+        <button type="button"
+                class="sidebar-footer-btn"
+                @onclick="OnExportBackup"
+                title="Export all notes as JSON backup">
+            <Icon Name="download" Size="13" />
+            Backup
+        </button>
+
+        <label class="sidebar-footer-btn"
+               style="cursor: pointer;"
+               title="Import JSON backup">
+            <Icon Name="upload" Size="13" />
+            Import
+            <InputFile OnChange="HandleFileSelected"
+                       accept="application/json,.json"
+                       style="display: none;" />
+        </label>
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public List<NoteItem> Notes { get; set; } = [];
+    [Parameter, EditorRequired] public List<FolderItem> Folders { get; set; } = [];
+    [Parameter, EditorRequired] public List<TagCount> Tags { get; set; } = [];
+    [Parameter, EditorRequired] public SidebarFilter Filter { get; set; } = new(SidebarFilterType.All);
+    [Parameter] public ThemeMode Theme { get; set; } = ThemeMode.Light;
+
+    [Parameter] public EventCallback<SidebarFilter> OnSelectFilter { get; set; }
+    [Parameter] public EventCallback OnNewNote { get; set; }
+    [Parameter] public EventCallback<string> OnCreateFolder { get; set; }
+    [Parameter] public EventCallback<string> OnDeleteFolder { get; set; }
+    [Parameter] public EventCallback OnToggleTheme { get; set; }
+    [Parameter] public EventCallback OnOpenSearch { get; set; }
+    [Parameter] public EventCallback OnExportBackup { get; set; }
+    [Parameter] public EventCallback<IBrowserFile> OnImportBackup { get; set; }
+
+    private bool _addingFolder;
+    private string _folderName = "";
+
+    private int ActiveNotesCount => Notes.Count(n => !n.Trashed);
+    private int PinnedCount => Notes.Count(n => !n.Trashed && n.Pinned);
+    private int TrashCount => Notes.Count(n => n.Trashed);
+
+    private void ToggleAddingFolder()
+    {
+        _addingFolder = !_addingFolder;
+        if (!_addingFolder) _folderName = "";
+    }
+
+    private void CancelAddingFolder()
+    {
+        _addingFolder = false;
+        _folderName = "";
+    }
+
+    private async Task SubmitFolderAsync()
+    {
+        var trimmed = _folderName.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        await OnCreateFolder.InvokeAsync(trimmed);
+        _folderName = "";
+        _addingFolder = false;
+    }
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        if (e.File is not null)
+        {
+            await OnImportBackup.InvokeAsync(e.File);
+        }
+    }
+}

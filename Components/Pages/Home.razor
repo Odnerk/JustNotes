@@ -1,0 +1,303 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IDisposable
+@using System.Text.Json
+@inject BrowserInteropService Interop
+@inject IJSRuntime JS
+
+<div class="app-shell @(_sidebarCollapsed ? "sidebar-collapsed" : "")">
+    <Sidebar Notes="_state.Notes"
+             Folders="_state.Folders"
+             Tags="TagCounts"
+             Filter="_filter"
+             Theme="_state.Theme"
+             OnSelectFilter="HandleSelectFilter"
+             OnNewNote="HandleNewNoteAsync"
+             OnCreateFolder="HandleCreateFolderAsync"
+             OnDeleteFolder="HandleDeleteFolderAsync"
+             OnToggleTheme="HandleToggleThemeAsync"
+             OnOpenSearch="OpenSearch"
+             OnExportBackup="HandleExportBackupAsync"
+             OnImportBackup="HandleImportBackupAsync" />
+
+    <NoteList Notes="VisibleNotes"
+              Folders="_state.Folders"
+              ActiveNoteId="_state.ActiveNoteId"
+              Filter="_filter"
+              SearchQuery="@_searchQuery"
+              SortBy="_state.SortBy"
+              SidebarCollapsed="_sidebarCollapsed"
+              HiddenOnMobile="@(_mobileView == "editor")"
+              OnToggleSidebar="ToggleSidebar"
+              OnSelectNote="HandleSelectNoteAsync"
+              OnSearchChange="HandleSearchChange"
+              OnSortChange="HandleSortChangeAsync"
+              OnEmptyTrash="HandleEmptyTrashAsync"
+              OnNewNote="HandleNewNoteAsync" />
+
+    <NoteEditor Note="ActiveNote"
+                Folders="_state.Folders"
+                EditorMode="_state.EditorMode"
+                SidebarCollapsed="_sidebarCollapsed"
+                HiddenOnMobile="@(_mobileView == "list")"
+                OnToggleSidebar="ToggleSidebar"
+                OnBackMobile="BackToListMobile"
+                OnChangeMode="HandleChangeModeAsync"
+                OnNoteMutated="PersistAsync"
+                OnTrashNote="HandleTrashNoteAsync"
+                OnRestoreNote="HandleRestoreNoteAsync"
+                OnDeleteForever="HandleDeleteForeverAsync"
+                OnNewNote="HandleNewNoteAsync" />
+
+    <SearchPalette Open="_paletteOpen"
+                   Notes="_state.Notes"
+                   OnClose="CloseSearch"
+                   OnSelectNote="HandlePaletteSelectAsync" />
+</div>
+
+@code {
+    private PersistedData _state = NoteHelpers.GetSeedData();
+    private SidebarFilter _filter = new(SidebarFilterType.All);
+    private string _searchQuery = "";
+    private bool _sidebarCollapsed;
+    private bool _paletteOpen;
+    private string _mobileView = "list";
+    private bool _initialized;
+    private DotNetObjectReference<Home>? _selfRef;
+
+    private List<NoteItem> VisibleNotes =>
+        NoteHelpers.SortNotes(
+            NoteHelpers.FilterNotes(_state.Notes, _filter, _searchQuery),
+            _state.SortBy,
+            _filter.Type != SidebarFilterType.Trash);
+
+    private List<TagCount> TagCounts => NoteHelpers.GetTagCounts(_state.Notes);
+
+    private NoteItem? ActiveNote =>
+        _state.Notes.FirstOrDefault(n => n.Id == _state.ActiveNoteId);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_initialized)
+        {
+            _initialized = true;
+            _state = await Interop.LoadStateAsync();
+            await Interop.SetThemeAsync(_state.Theme);
+            _selfRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("justNotesInterop.registerShortcuts", _selfRef);
+            StateHasChanged();
+        }
+    }
+
+    private Task PersistAsync() => Interop.SaveStateAsync(_state);
+
+    private void ToggleSidebar() => _sidebarCollapsed = !_sidebarCollapsed;
+
+    private void BackToListMobile() => _mobileView = "list";
+
+    private void OpenSearch() => _paletteOpen = true;
+
+    private void CloseSearch() => _paletteOpen = false;
+
+    [JSInvokable]
+    public void OnShortcutSearch()
+    {
+        _paletteOpen = !_paletteOpen;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task OnShortcutNewNote()
+    {
+        await HandleNewNoteAsync();
+        StateHasChanged();
+    }
+
+    private void HandleSelectFilter(SidebarFilter nextFilter)
+    {
+        _filter = nextFilter;
+        _mobileView = "list";
+    }
+
+    private async Task HandleSelectNoteAsync(string noteId)
+    {
+        _state.ActiveNoteId = noteId;
+        _mobileView = "editor";
+        await PersistAsync();
+    }
+
+    private Task HandleSearchChange(string value)
+    {
+        _searchQuery = value;
+        return Task.CompletedTask;
+    }
+
+    private Task HandleSortChangeAsync(SortBy sortBy)
+    {
+        _state.SortBy = sortBy;
+        return PersistAsync();
+    }
+
+    private Task HandleChangeModeAsync(EditorMode mode)
+    {
+        _state.EditorMode = mode;
+        return PersistAsync();
+    }
+
+    private async Task HandleToggleThemeAsync()
+    {
+        _state.Theme = _state.Theme == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
+        await Interop.SetThemeAsync(_state.Theme);
+        await PersistAsync();
+    }
+
+    private async Task HandleNewNoteAsync()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var newNote = new NoteItem
+        {
+            Id = NoteHelpers.CreateId("note"),
+            Title = "",
+            Content = "",
+            FolderId = _filter.Type == SidebarFilterType.Folder ? _filter.FolderId : null,
+            Tags = _filter.Type == SidebarFilterType.Tag && _filter.Tag is not null ? [_filter.Tag] : [],
+            Pinned = _filter.Type == SidebarFilterType.Pinned,
+            Trashed = false,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _state.Notes.Insert(0, newNote);
+        _state.ActiveNoteId = newNote.Id;
+        if (_filter.Type == SidebarFilterType.Trash)
+        {
+            _filter = new SidebarFilter(SidebarFilterType.All);
+        }
+        _mobileView = "editor";
+        await PersistAsync();
+    }
+
+    private async Task HandleTrashNoteAsync(string noteId)
+    {
+        var note = _state.Notes.FirstOrDefault(n => n.Id == noteId);
+        if (note is null) return;
+        note.Trashed = true;
+        note.Pinned = false;
+        if (_state.ActiveNoteId == noteId)
+        {
+            _state.ActiveNoteId = VisibleNotes.FirstOrDefault(n => n.Id != noteId)?.Id;
+        }
+        await PersistAsync();
+    }
+
+    private async Task HandleRestoreNoteAsync(string noteId)
+    {
+        var note = _state.Notes.FirstOrDefault(n => n.Id == noteId);
+        if (note is null) return;
+        note.Trashed = false;
+        await PersistAsync();
+    }
+
+    private async Task HandleDeleteForeverAsync(string noteId)
+    {
+        _state.Notes.RemoveAll(n => n.Id == noteId);
+        if (_state.ActiveNoteId == noteId)
+        {
+            _state.ActiveNoteId = VisibleNotes.FirstOrDefault()?.Id;
+        }
+        await PersistAsync();
+    }
+
+    private async Task HandleEmptyTrashAsync()
+    {
+        _state.Notes.RemoveAll(n => n.Trashed);
+        if (ActiveNote?.Trashed == true)
+        {
+            _state.ActiveNoteId = null;
+        }
+        await PersistAsync();
+    }
+
+    private async Task HandleCreateFolderAsync(string name)
+    {
+        var color = NoteHelpers.FolderColors[_state.Folders.Count % NoteHelpers.FolderColors.Length];
+        var folder = new FolderItem
+        {
+            Id = NoteHelpers.CreateId("fld"),
+            Name = name,
+            Color = color,
+            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+        _state.Folders.Add(folder);
+        _filter = new SidebarFilter(SidebarFilterType.Folder, FolderId: folder.Id);
+        await PersistAsync();
+    }
+
+    private async Task HandleDeleteFolderAsync(string folderId)
+    {
+        _state.Folders.RemoveAll(f => f.Id == folderId);
+        foreach (var note in _state.Notes.Where(n => n.FolderId == folderId))
+        {
+            note.FolderId = null;
+        }
+        if (_filter.Type == SidebarFilterType.Folder && _filter.FolderId == folderId)
+        {
+            _filter = new SidebarFilter(SidebarFilterType.All);
+        }
+        await PersistAsync();
+    }
+
+    private async Task HandlePaletteSelectAsync(string noteId)
+    {
+        _filter = new SidebarFilter(SidebarFilterType.All);
+        _state.ActiveNoteId = noteId;
+        _mobileView = "editor";
+        await PersistAsync();
+    }
+
+    private async Task HandleExportBackupAsync()
+    {
+        var payload = JsonSerializer.Serialize(
+            new
+            {
+                notes = _state.Notes,
+                folders = _state.Folders,
+                exportedAt = DateTime.UtcNow.ToString("O")
+            },
+            new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = true
+            });
+        var dateStamp = DateTime.UtcNow.ToString("yyyy-MM-dd");
+        await Interop.DownloadFileAsync($"justnotes-backup-{dateStamp}.json", payload, "application/json;charset=utf-8");
+    }
+
+    private async Task HandleImportBackupAsync(IBrowserFile file)
+    {
+        try
+        {
+            using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+            var parsed = await JsonSerializer.DeserializeAsync<PersistedData>(
+                stream,
+                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            if (parsed?.Notes is not null && parsed.Folders is not null)
+            {
+                _state.Notes = parsed.Notes;
+                _state.Folders = parsed.Folders;
+                _state.ActiveNoteId = parsed.Notes.FirstOrDefault()?.Id;
+                _filter = new SidebarFilter(SidebarFilterType.All);
+                await PersistAsync();
+            }
+        }
+        catch
+        {
+            // Ignore invalid backup file
+        }
+    }
+
+    public void Dispose()
+    {
+        _selfRef?.Dispose();
+    }
+}

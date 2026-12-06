@@ -1,0 +1,401 @@
+@implements IDisposable
+@inject BrowserInteropService Interop
+@inject IJSRuntime JS
+
+@if (Note is null)
+{
+    <main class="editor-pane @(HiddenOnMobile ? "hidden-mobile" : "")">
+        <div class="editor-topbar">
+            <div class="editor-topbar-left">
+                <button type="button"
+                        class="icon-btn"
+                        @onclick="OnToggleSidebar"
+                        title="@(SidebarCollapsed ? "Show sidebar" : "Hide sidebar")"
+                        aria-label="Toggle sidebar">
+                    <Icon Name="panel-left" Size="16" />
+                </button>
+            </div>
+        </div>
+        <div class="editor-empty">
+            <div style="font-family: 'Instrument Serif', serif; font-size: 28px;">
+                Select a note or start a fresh page
+            </div>
+            <button type="button" class="btn-subtle" @onclick="OnNewNote">
+                New Note
+            </button>
+        </div>
+    </main>
+}
+else
+{
+    var stats = MarkdownService.GetTextStats(Note.Content);
+    var showWrite = EditorMode is EditorMode.Write or EditorMode.Split;
+    var showPreview = EditorMode is EditorMode.Preview or EditorMode.Split;
+    var renderedHtml = MarkdownService.RenderHtml(Note.Content);
+
+    <main class="editor-pane @(HiddenOnMobile ? "hidden-mobile" : "")">
+        <div class="editor-topbar">
+            <div class="editor-topbar-left">
+                <button type="button"
+                        class="icon-btn mobile-back-btn"
+                        @onclick="OnBackMobile"
+                        title="Back to notes"
+                        aria-label="Back to notes">
+                    <Icon Name="arrow-left" Size="16" />
+                </button>
+
+                <button type="button"
+                        class="icon-btn"
+                        @onclick="OnToggleSidebar"
+                        title="@(SidebarCollapsed ? "Show sidebar" : "Hide sidebar")"
+                        aria-label="Toggle sidebar">
+                    <Icon Name="panel-left" Size="16" />
+                </button>
+
+                <select class="folder-select"
+                        value="@(Note.FolderId ?? "")"
+                        disabled="@Note.Trashed"
+                        @onchange="HandleFolderChange"
+                        aria-label="Note folder">
+                    <option value="">No folder</option>
+                    @foreach (var folder in Folders)
+                    {
+                        <option value="@folder.Id">@folder.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="editor-topbar-right">
+                <div class="mode-switch" role="tablist" aria-label="Editor view mode">
+                    @foreach (var mode in new[] { EditorMode.Write, EditorMode.Split, EditorMode.Preview })
+                    {
+                        <button type="button"
+                                role="tab"
+                                aria-selected="@(EditorMode == mode)"
+                                class="mode-btn @(EditorMode == mode ? "active" : "")"
+                                @onclick="() => OnChangeMode.InvokeAsync(mode)">
+                            @mode.ToString()
+                        </button>
+                    }
+                </div>
+
+                @if (!Note.Trashed)
+                {
+                    <button type="button"
+                            class="icon-btn @(Note.Pinned ? "active" : "")"
+                            @onclick="TogglePin"
+                            title="@(Note.Pinned ? "Unpin note" : "Pin note")"
+                            aria-label="@(Note.Pinned ? "Unpin note" : "Pin note")">
+                        <Icon Name="pin" Size="15" />
+                    </button>
+                }
+
+                <button type="button"
+                        class="icon-btn"
+                        @onclick="CopyMarkdownAsync"
+                        title="Copy Markdown"
+                        aria-label="Copy Markdown">
+                    <Icon Name="@(_copied ? "check" : "copy")" Size="15" />
+                </button>
+
+                <button type="button"
+                        class="icon-btn"
+                        @onclick="DownloadMarkdownAsync"
+                        title="Export as .md"
+                        aria-label="Export as Markdown file">
+                    <Icon Name="download" Size="15" />
+                </button>
+
+                @if (!Note.Trashed)
+                {
+                    <button type="button"
+                            class="icon-btn danger"
+                            @onclick="() => OnTrashNote.InvokeAsync(Note.Id)"
+                            title="Move to Trash"
+                            aria-label="Move note to Trash">
+                        <Icon Name="trash" Size="15" />
+                    </button>
+                }
+            </div>
+        </div>
+
+        @if (Note.Trashed)
+        {
+            <div class="trash-banner">
+                <span>This note is in Trash. Restore it to continue editing.</span>
+                <div class="trash-banner-actions">
+                    <button type="button"
+                            class="btn-subtle"
+                            @onclick="() => OnRestoreNote.InvokeAsync(Note.Id)">
+                        <Icon Name="rotate-ccw" Size="12" />
+                        Restore
+                    </button>
+                    <button type="button"
+                            class="btn-danger"
+                            @onclick="() => OnDeleteForever.InvokeAsync(Note.Id)">
+                        Delete Forever
+                    </button>
+                </div>
+            </div>
+        }
+
+        <div class="editor-header-meta">
+            <input type="text"
+                   class="editor-title-input"
+                   placeholder="Untitled note..."
+                   value="@Note.Title"
+                   readonly="@Note.Trashed"
+                   @oninput="HandleTitleInput"
+                   aria-label="Note title" />
+
+            <div class="editor-tags-row">
+                @foreach (var tag in Note.Tags)
+                {
+                    <span class="editor-tag-chip" @key="tag">
+                        #@tag
+                        @if (!Note.Trashed)
+                        {
+                            <button type="button"
+                                    class="editor-tag-remove"
+                                    @onclick="() => RemoveTag(tag)"
+                                    aria-label="Remove tag @tag">
+                                <Icon Name="x" Size="11" />
+                            </button>
+                        }
+                    </span>
+                }
+                @if (!Note.Trashed)
+                {
+                    <input type="text"
+                           class="editor-tag-input"
+                           placeholder="+ Add tag..."
+                           @bind="_tagDraft"
+                           @bind:event="oninput"
+                           @onkeydown="HandleTagKeyDown"
+                           aria-label="Add tag" />
+                }
+            </div>
+        </div>
+
+        @if (showWrite && !Note.Trashed)
+        {
+            <div class="format-toolbar" aria-label="Markdown formatting">
+                <button type="button" class="format-btn" @onclick='() => PrefixLineAsync("## ")' title="Heading">
+                    <Icon Name="heading" Size="14" />
+                </button>
+                <button type="button" class="format-btn" @onclick='() => WrapAsync("**", "**", "bold")' title="Bold">
+                    <Icon Name="bold" Size="14" />
+                </button>
+                <button type="button" class="format-btn" @onclick='() => WrapAsync("*", "*", "italic")' title="Italic">
+                    <Icon Name="italic" Size="14" />
+                </button>
+                <div class="format-divider"></div>
+                <button type="button" class="format-btn" @onclick='() => PrefixLineAsync("- ")' title="Bullet list">
+                    <Icon Name="list" Size="14" />
+                </button>
+                <button type="button" class="format-btn" @onclick='() => PrefixLineAsync("- [ ] ")' title="Checklist item">
+                    <Icon Name="check-square" Size="14" />
+                </button>
+                <button type="button" class="format-btn" @onclick='() => PrefixLineAsync("> ")' title="Quote">
+                    <Icon Name="quote" Size="14" />
+                </button>
+                <div class="format-divider"></div>
+                <button type="button" class="format-btn" @onclick='() => WrapAsync("`", "`", "code")' title="Inline code">
+                    <Icon Name="code" Size="14" />
+                </button>
+                <button type="button" class="format-btn" @onclick='() => WrapAsync("[", "](https://)", "link text")' title="Link">
+                    <Icon Name="link" Size="14" />
+                </button>
+            </div>
+        }
+
+        <div class="editor-workspace @(EditorMode == EditorMode.Split ? "split" : "")">
+            @if (showWrite)
+            {
+                <textarea id="justnotes-editor-textarea"
+                          class="editor-textarea"
+                          placeholder="Start writing in Markdown..."
+                          value="@Note.Content"
+                          readonly="@Note.Trashed"
+                          @oninput="HandleContentInput"
+                          aria-label="Note content"></textarea>
+            }
+
+            @if (showPreview)
+            {
+                <div @ref="_previewElement"
+                     class="editor-preview markdown-body">
+                    @((MarkupString)(string.IsNullOrEmpty(renderedHtml)
+                        ? "<p style=\"color: var(--text-muted)\">Nothing to preview yet.</p>"
+                        : renderedHtml))
+                </div>
+            }
+        </div>
+
+        <div class="editor-statusbar">
+            <span>
+                @stats.Words @(stats.Words == 1 ? "word" : "words") ·
+                @stats.Characters chars ·
+                @stats.ReadingMinutes min read
+            </span>
+            <span>Updated @NoteHelpers.FormatRelativeTime(Note.UpdatedAt)</span>
+        </div>
+    </main>
+}
+
+@code {
+    [Parameter] public NoteItem? Note { get; set; }
+    [Parameter, EditorRequired] public List<FolderItem> Folders { get; set; } = [];
+    [Parameter] public EditorMode EditorMode { get; set; } = EditorMode.Split;
+    [Parameter] public bool SidebarCollapsed { get; set; }
+    [Parameter] public bool HiddenOnMobile { get; set; }
+
+    [Parameter] public EventCallback OnToggleSidebar { get; set; }
+    [Parameter] public EventCallback OnBackMobile { get; set; }
+    [Parameter] public EventCallback<EditorMode> OnChangeMode { get; set; }
+    [Parameter] public EventCallback OnNoteMutated { get; set; }
+    [Parameter] public EventCallback<string> OnTrashNote { get; set; }
+    [Parameter] public EventCallback<string> OnRestoreNote { get; set; }
+    [Parameter] public EventCallback<string> OnDeleteForever { get; set; }
+    [Parameter] public EventCallback OnNewNote { get; set; }
+
+    private string _tagDraft = "";
+    private bool _copied;
+    private ElementReference _previewElement;
+    private DotNetObjectReference<NoteEditor>? _selfRef;
+
+    protected override void OnInitialized()
+    {
+        _selfRef = DotNetObjectReference.Create(this);
+    }
+
+    private Task TouchNoteAsync()
+    {
+        if (Note is not null)
+        {
+            Note.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+        return OnNoteMutated.InvokeAsync();
+    }
+
+    private Task HandleTitleInput(ChangeEventArgs e)
+    {
+        if (Note is null || Note.Trashed) return Task.CompletedTask;
+        Note.Title = e.Value?.ToString() ?? "";
+        return TouchNoteAsync();
+    }
+
+    private Task HandleContentInput(ChangeEventArgs e)
+    {
+        if (Note is null || Note.Trashed) return Task.CompletedTask;
+        Note.Content = e.Value?.ToString() ?? "";
+        return TouchNoteAsync();
+    }
+
+    private Task HandleFolderChange(ChangeEventArgs e)
+    {
+        if (Note is null || Note.Trashed) return Task.CompletedTask;
+        var val = e.Value?.ToString();
+        Note.FolderId = string.IsNullOrEmpty(val) ? null : val;
+        return TouchNoteAsync();
+    }
+
+    private Task TogglePin()
+    {
+        if (Note is null || Note.Trashed) return Task.CompletedTask;
+        Note.Pinned = !Note.Pinned;
+        return TouchNoteAsync();
+    }
+
+    private async Task HandleTagKeyDown(KeyboardEventArgs e)
+    {
+        if (Note is null || Note.Trashed) return;
+        if (e.Key is "Enter" or ",")
+        {
+            var normalized = NoteHelpers.NormalizeTag(_tagDraft);
+            if (!string.IsNullOrEmpty(normalized) && !Note.Tags.Contains(normalized))
+            {
+                Note.Tags.Add(normalized);
+                await TouchNoteAsync();
+            }
+            _tagDraft = "";
+        }
+        else if (e.Key == "Backspace" && string.IsNullOrEmpty(_tagDraft) && Note.Tags.Count > 0)
+        {
+            Note.Tags.RemoveAt(Note.Tags.Count - 1);
+            await TouchNoteAsync();
+        }
+    }
+
+    private Task RemoveTag(string tag)
+    {
+        if (Note is null || Note.Trashed) return Task.CompletedTask;
+        Note.Tags.Remove(tag);
+        return TouchNoteAsync();
+    }
+
+    private async Task WrapAsync(string prefix, string suffix, string placeholder)
+    {
+        if (Note is null || Note.Trashed) return;
+        var updated = await Interop.WrapSelectionAsync("justnotes-editor-textarea", prefix, suffix, placeholder);
+        if (updated is not null)
+        {
+            Note.Content = updated;
+            await TouchNoteAsync();
+        }
+    }
+
+    private async Task PrefixLineAsync(string linePrefix)
+    {
+        if (Note is null || Note.Trashed) return;
+        var updated = await Interop.PrefixLineAsync("justnotes-editor-textarea", linePrefix);
+        if (updated is not null)
+        {
+            Note.Content = updated;
+            await TouchNoteAsync();
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnToggleChecklist(int index)
+    {
+        if (Note is null || Note.Trashed) return;
+        Note.Content = MarkdownService.ToggleChecklistItem(Note.Content, index);
+        await TouchNoteAsync();
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Note is not null && _selfRef is not null &&
+            EditorMode is EditorMode.Preview or EditorMode.Split)
+        {
+            await JS.InvokeVoidAsync("justNotesInterop.bindPreviewCheckboxes", _previewElement, _selfRef);
+        }
+    }
+
+    private async Task CopyMarkdownAsync()
+    {
+        if (Note is null) return;
+        var title = string.IsNullOrWhiteSpace(Note.Title) ? "Untitled" : Note.Title;
+        var fullText = $"# {title}\n\n{Note.Content}";
+        if (await Interop.CopyToClipboardAsync(fullText))
+        {
+            _copied = true;
+            StateHasChanged();
+            await Task.Delay(1500);
+            _copied = false;
+        }
+    }
+
+    private async Task DownloadMarkdownAsync()
+    {
+        if (Note is null) return;
+        var title = string.IsNullOrWhiteSpace(Note.Title) ? "untitled" : Note.Title.Trim();
+        var safeName = System.Text.RegularExpressions.Regex.Replace(title.ToLowerInvariant(), @"[^a-z0-9-_]+", "-");
+        var fullText = $"# {(string.IsNullOrWhiteSpace(Note.Title) ? "Untitled" : Note.Title)}\n\n{Note.Content}";
+        await Interop.DownloadFileAsync($"{safeName}.md", fullText);
+    }
+
+    public void Dispose() => _selfRef?.Dispose();
+}

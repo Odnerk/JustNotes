@@ -1,0 +1,132 @@
+@if (Open)
+{
+    var matches = GetMatches();
+
+    <div class="modal-backdrop"
+         role="dialog"
+         aria-modal="true"
+         aria-label="Quick search"
+         @onclick="OnClose">
+        <div class="palette" @onclick:stopPropagation="true">
+            <div class="palette-input-row">
+                <span style="color: var(--text-muted); display: inline-flex;">
+                    <Icon Name="search" Size="16" />
+                </span>
+                <input type="text"
+                       class="palette-input"
+                       placeholder="Search notes by title, content, or #tag..."
+                       value="@_query"
+                       @oninput="HandleQueryInput"
+                       @onkeydown="e => HandleKeyDown(e, matches)"
+                       autofocus />
+                <span class="kbd">Esc</span>
+            </div>
+
+            <div class="palette-results">
+                @if (matches.Count == 0)
+                {
+                    <div style="padding: 24px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">
+                        No matching notes found.
+                    </div>
+                }
+                else
+                {
+                    @for (var i = 0; i < matches.Count; i++)
+                    {
+                        var note = matches[i];
+                        var idx = i;
+                        <button type="button"
+                                @key="note.Id"
+                                class="palette-item @(idx == _selectedIndex ? "selected" : "")"
+                                @onclick="() => SelectAsync(note.Id)">
+                            <div>
+                                <div class="palette-item-title">
+                                    @(string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title.Trim())
+                                </div>
+                                <div class="palette-item-snippet">
+                                    @MarkdownService.ExtractSnippet(note.Content, 90)
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); flex-shrink: 0;">
+                                @if (note.Pinned)
+                                {
+                                    <span style="color: var(--text-accent); display: inline-flex;">
+                                        <Icon Name="pin" Size="12" />
+                                    </span>
+                                }
+                                <span>@NoteHelpers.FormatRelativeTime(note.UpdatedAt)</span>
+                            </div>
+                        </button>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter, EditorRequired] public List<NoteItem> Notes { get; set; } = [];
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnSelectNote { get; set; }
+
+    private string _query = "";
+    private int _selectedIndex;
+    private bool _wasOpen;
+
+    protected override void OnParametersSet()
+    {
+        if (Open && !_wasOpen)
+        {
+            _query = "";
+            _selectedIndex = 0;
+        }
+        _wasOpen = Open;
+    }
+
+    private List<NoteItem> GetMatches()
+    {
+        var q = _query.Trim();
+        return Notes
+            .Where(n => !n.Trashed)
+            .Where(n => string.IsNullOrEmpty(q) ||
+                        n.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        n.Content.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        n.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(n => n.UpdatedAt)
+            .Take(12)
+            .ToList();
+    }
+
+    private void HandleQueryInput(ChangeEventArgs e)
+    {
+        _query = e.Value?.ToString() ?? "";
+        _selectedIndex = 0;
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e, List<NoteItem> matches)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnClose.InvokeAsync();
+        }
+        else if (e.Key == "ArrowDown" && matches.Count > 0)
+        {
+            _selectedIndex = Math.Min(matches.Count - 1, _selectedIndex + 1);
+        }
+        else if (e.Key == "ArrowUp" && matches.Count > 0)
+        {
+            _selectedIndex = Math.Max(0, _selectedIndex - 1);
+        }
+        else if (e.Key == "Enter" && _selectedIndex >= 0 && _selectedIndex < matches.Count)
+        {
+            await SelectAsync(matches[_selectedIndex].Id);
+        }
+    }
+
+    private async Task SelectAsync(string noteId)
+    {
+        await OnSelectNote.InvokeAsync(noteId);
+        await OnClose.InvokeAsync();
+    }
+}

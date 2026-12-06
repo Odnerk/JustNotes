@@ -1,0 +1,168 @@
+<section class="note-list-pane @(HiddenOnMobile ? "hidden-mobile" : "")"
+         aria-label="Notes list">
+    <div class="note-list-header">
+        <div class="note-list-title-row">
+            <div style="display: flex; align-items: center; gap: 6px;">
+                @if (SidebarCollapsed)
+                {
+                    <button type="button"
+                            class="icon-btn"
+                            @onclick="OnToggleSidebar"
+                            title="Show sidebar"
+                            aria-label="Show sidebar">
+                        <Icon Name="panel-left" Size="16" />
+                    </button>
+                }
+                <h2 class="note-list-title">
+                    @GetHeaderTitle()
+                    <span class="note-list-count">@Notes.Count</span>
+                </h2>
+            </div>
+
+            @if (Filter.Type == SidebarFilterType.Trash && Notes.Count > 0)
+            {
+                <button type="button"
+                        class="empty-trash-btn"
+                        @onclick="OnEmptyTrash">
+                    Empty Trash
+                </button>
+            }
+        </div>
+
+        <div class="note-list-controls">
+            <div class="search-input-wrap">
+                <span class="search-input-icon">
+                    <Icon Name="search" Size="13" />
+                </span>
+                <input type="search"
+                       class="search-input"
+                       placeholder="Filter notes..."
+                       value="@SearchQuery"
+                       @oninput="HandleSearchInput"
+                       aria-label="Filter notes" />
+                @if (!string.IsNullOrEmpty(SearchQuery))
+                {
+                    <button type="button"
+                            class="search-clear-btn"
+                            @onclick="() => OnSearchChange.InvokeAsync(string.Empty)"
+                            aria-label="Clear filter">
+                        <Icon Name="x" Size="13" />
+                    </button>
+                }
+            </div>
+
+            <select class="sort-select"
+                    value="@SortBy"
+                    @onchange="HandleSortChange"
+                    aria-label="Sort notes">
+                <option value="@SortBy.UpdatedAt">Updated</option>
+                <option value="@SortBy.CreatedAt">Created</option>
+                <option value="@SortBy.Title">Title A–Z</option>
+            </select>
+        </div>
+    </div>
+
+    @if (Notes.Count == 0)
+    {
+        <div class="note-list-empty">
+            <Icon Name="file-text" Size="28" StrokeWidth="1.5" />
+            <div style="font-size: 13.5px; font-weight: 500;">
+                @(string.IsNullOrEmpty(SearchQuery)
+                    ? (Filter.Type == SidebarFilterType.Trash ? "Trash is empty" : "No notes yet")
+                    : "No matching notes")
+            </div>
+            @if (string.IsNullOrEmpty(SearchQuery) && Filter.Type != SidebarFilterType.Trash)
+            {
+                <button type="button" class="btn-subtle" @onclick="OnNewNote">
+                    Create a note
+                </button>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="note-list-scroll" role="listbox" aria-label="Notes">
+            @foreach (var note in Notes)
+            {
+                var folder = note.FolderId is not null ? Folders.FirstOrDefault(f => f.Id == note.FolderId) : null;
+                var isActive = note.Id == ActiveNoteId;
+                <button type="button"
+                        @key="note.Id"
+                        role="option"
+                        aria-selected="@isActive"
+                        class="note-card @(isActive ? "active" : "")"
+                        @onclick="() => OnSelectNote.InvokeAsync(note.Id)">
+                    <div class="note-card-top">
+                        <span class="note-card-title">
+                            @(string.IsNullOrWhiteSpace(note.Title) ? "Untitled" : note.Title.Trim())
+                        </span>
+                        @if (note.Pinned && !note.Trashed)
+                        {
+                            <span class="note-card-pin">
+                                <Icon Name="pin" Size="12" />
+                            </span>
+                        }
+                    </div>
+
+                    <div class="note-card-snippet">
+                        @MarkdownService.ExtractSnippet(note.Content)
+                    </div>
+
+                    <div class="note-card-meta">
+                        <div class="note-card-badges">
+                            @if (folder is not null)
+                            {
+                                <span class="note-card-folder">
+                                    <span class="folder-dot"
+                                          style="background-color: @folder.Color; width: 6px; height: 6px;"></span>
+                                    @folder.Name
+                                </span>
+                            }
+                            @foreach (var tag in note.Tags.Take(2))
+                            {
+                                <span>#@tag</span>
+                            }
+                        </div>
+                        <span>@NoteHelpers.FormatRelativeTime(note.UpdatedAt)</span>
+                    </div>
+                </button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public List<NoteItem> Notes { get; set; } = [];
+    [Parameter, EditorRequired] public List<FolderItem> Folders { get; set; } = [];
+    [Parameter] public string? ActiveNoteId { get; set; }
+    [Parameter, EditorRequired] public SidebarFilter Filter { get; set; } = new(SidebarFilterType.All);
+    [Parameter] public string SearchQuery { get; set; } = "";
+    [Parameter] public SortBy SortBy { get; set; } = SortBy.UpdatedAt;
+    [Parameter] public bool SidebarCollapsed { get; set; }
+    [Parameter] public bool HiddenOnMobile { get; set; }
+
+    [Parameter] public EventCallback OnToggleSidebar { get; set; }
+    [Parameter] public EventCallback<string> OnSelectNote { get; set; }
+    [Parameter] public EventCallback<string> OnSearchChange { get; set; }
+    [Parameter] public EventCallback<SortBy> OnSortChange { get; set; }
+    [Parameter] public EventCallback OnEmptyTrash { get; set; }
+    [Parameter] public EventCallback OnNewNote { get; set; }
+
+    private string GetHeaderTitle() => Filter.Type switch
+    {
+        SidebarFilterType.All => "All Notes",
+        SidebarFilterType.Pinned => "Pinned",
+        SidebarFilterType.Trash => "Trash",
+        SidebarFilterType.Folder => Folders.FirstOrDefault(f => f.Id == Filter.FolderId)?.Name ?? "Folder",
+        SidebarFilterType.Tag => $"#{Filter.Tag}",
+        _ => "Notes"
+    };
+
+    private Task HandleSearchInput(ChangeEventArgs e) =>
+        OnSearchChange.InvokeAsync(e.Value?.ToString() ?? "");
+
+    private Task HandleSortChange(ChangeEventArgs e) =>
+        Enum.TryParse<SortBy>(e.Value?.ToString(), out var parsed)
+            ? OnSortChange.InvokeAsync(parsed)
+            : Task.CompletedTask;
+}
