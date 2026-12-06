@@ -35,9 +35,19 @@ public sealed record SidebarFilter(
     string? Tag = null
 );
 
+public sealed class UserAccount
+{
+    public string Id { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public long CreatedAt { get; set; }
+}
+
 public sealed class FolderItem
 {
     public string Id { get; set; } = "";
+    public string UserId { get; set; } = "";
     public string Name { get; set; } = "";
     public string Color { get; set; } = "#c26d4a";
     public long CreatedAt { get; set; }
@@ -46,6 +56,7 @@ public sealed class FolderItem
 public sealed class NoteItem
 {
     public string Id { get; set; } = "";
+    public string UserId { get; set; } = "";
     public string Title { get; set; } = "";
     public string Content { get; set; } = "";
     public string? FolderId { get; set; }
@@ -69,3 +80,5 @@ public sealed class PersistedData
 public sealed record TagCount(string Tag, int Count);
 
 public sealed record TextStats(int Words, int Characters, int ReadingMinutes);
+
+public sealed record UserSummary(string Id, string Email, string DisplayName);

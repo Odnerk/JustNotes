@@ -141,6 +141,43 @@
         </div>
     }
 
+    <div class="account-card">
+        @if (CurrentUser is null)
+        {
+            <div class="account-info">
+                <div class="account-avatar">
+                    <Icon Name="user" Size="14" />
+                </div>
+                <div class="account-meta">
+                    <div class="account-name">Guest Mode</div>
+                    <div class="account-sub">Stored locally in browser</div>
+                </div>
+            </div>
+            <button type="button" class="btn-subtle" @onclick="OnOpenAuth">
+                Sign In
+            </button>
+        }
+        else
+        {
+            <div class="account-info">
+                <div class="account-avatar signed-in">
+                    @CurrentUser.DisplayName[0].ToString().ToUpperInvariant()
+                </div>
+                <div class="account-meta">
+                    <div class="account-name">@CurrentUser.DisplayName</div>
+                    <div class="account-sub">@CurrentUser.Email</div>
+                </div>
+            </div>
+            <button type="button"
+                    class="icon-btn"
+                    @onclick="OnSignOut"
+                    title="Sign out (switch to Guest)"
+                    aria-label="Sign out">
+                <Icon Name="log-out" Size="15" />
+            </button>
+        }
+    </div>
+
     <div class="sidebar-footer">
         <button type="button"
                 class="sidebar-footer-btn"
@@ -168,6 +205,7 @@
     [Parameter, EditorRequired] public List<TagCount> Tags { get; set; } = [];
     [Parameter, EditorRequired] public SidebarFilter Filter { get; set; } = new(SidebarFilterType.All);
     [Parameter] public ThemeMode Theme { get; set; } = ThemeMode.Light;
+    [Parameter] public UserSummary? CurrentUser { get; set; }
 
     [Parameter] public EventCallback<SidebarFilter> OnSelectFilter { get; set; }
     [Parameter] public EventCallback OnNewNote { get; set; }
@@ -177,6 +215,8 @@
     [Parameter] public EventCallback OnOpenSearch { get; set; }
     [Parameter] public EventCallback OnExportBackup { get; set; }
     [Parameter] public EventCallback<IBrowserFile> OnImportBackup { get; set; }
+    [Parameter] public EventCallback OnOpenAuth { get; set; }
+    [Parameter] public EventCallback OnSignOut { get; set; }
 
     private bool _addingFolder;
     private string _folderName = "";

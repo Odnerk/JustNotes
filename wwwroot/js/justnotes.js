@@ -107,5 +107,25 @@ window.justNotesInterop = {
         }
       }
     });
+  },
+
+  authRequest: async function (url, payload) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload ? JSON.stringify(payload) : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      return {
+        ok: res.ok,
+        status: res.status,
+        error: data && data.error ? data.error : (res.ok ? null : 'Authentication failed.')
+      };
+    } catch {
+      return { ok: false, status: 0, error: 'Network error.' };
+    }
   }
 };

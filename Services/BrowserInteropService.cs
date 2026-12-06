@@ -4,9 +4,25 @@ using Microsoft.JSInterop;
 
 namespace JustNotes.Services;
 
+public sealed class UiPreferences
+{
+    public string? ActiveNoteId { get; set; }
+    public ThemeMode Theme { get; set; } = ThemeMode.Light;
+    public EditorMode EditorMode { get; set; } = EditorMode.Split;
+    public SortBy SortBy { get; set; } = SortBy.UpdatedAt;
+}
+
+public sealed class AuthFetchResult
+{
+    public bool Ok { get; set; }
+    public int Status { get; set; }
+    public string? Error { get; set; }
+}
+
 public sealed class BrowserInteropService(IJSRuntime js)
 {
-    private const string StorageKey = "justnotes.storage.v1";
+    private const string PreferencesKey = "justnotes.prefs.v1";
+    private const string GuestStorageKey = "justnotes.guest.v1";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -14,11 +30,38 @@ public sealed class BrowserInteropService(IJSRuntime js)
         WriteIndented = false
     };
 
-    public async Task<PersistedData> LoadStateAsync()
+    public async Task<UiPreferences> LoadPreferencesAsync()
     {
         try
         {
-            var raw = await js.InvokeAsync<string?>("justNotesInterop.loadStorage", StorageKey);
+            var raw = await js.InvokeAsync<string?>("justNotesInterop.loadStorage", PreferencesKey);
+            if (string.IsNullOrWhiteSpace(raw)) return new UiPreferences();
+            return JsonSerializer.Deserialize<UiPreferences>(raw, JsonOptions) ?? new UiPreferences();
+        }
+        catch
+        {
+            return new UiPreferences();
+        }
+    }
+
+    public async Task SavePreferencesAsync(UiPreferences prefs)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(prefs, JsonOptions);
+            await js.InvokeVoidAsync("justNotesInterop.saveStorage", PreferencesKey, json);
+        }
+        catch
+        {
+            // Ignore JS disconnected / quota errors
+        }
+    }
+
+    public async Task<PersistedData> LoadGuestStateAsync()
+    {
+        try
+        {
+            var raw = await js.InvokeAsync<string?>("justNotesInterop.loadStorage", GuestStorageKey);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 return NoteHelpers.GetSeedData();
@@ -39,18 +82,21 @@ public sealed class BrowserInteropService(IJSRuntime js)
         }
     }
 
-    public async Task SaveStateAsync(PersistedData data)
+    public async Task SaveGuestStateAsync(PersistedData data)
     {
         try
         {
             var json = JsonSerializer.Serialize(data, JsonOptions);
-            await js.InvokeVoidAsync("justNotesInterop.saveStorage", StorageKey, json);
+            await js.InvokeVoidAsync("justNotesInterop.saveStorage", GuestStorageKey, json);
         }
         catch
         {
             // Ignore JS disconnected / quota errors
         }
     }
+
+    public ValueTask<AuthFetchResult> AuthPostAsync(string url, object? payload = null) =>
+        js.InvokeAsync<AuthFetchResult>("justNotesInterop.authRequest", url, payload);
 
     public ValueTask SetThemeAsync(ThemeMode theme) =>
         js.InvokeVoidAsync("justNotesInterop.setTheme", theme == ThemeMode.Dark ? "dark" : "light");

@@ -2,15 +2,19 @@
 @rendermode InteractiveServer
 @implements IDisposable
 @using System.Text.Json
+@using Microsoft.AspNetCore.Components.Authorization
+@inject NotesRepository Repo
 @inject BrowserInteropService Interop
+@inject NavigationManager Nav
 @inject IJSRuntime JS
 
 <div class="app-shell @(_sidebarCollapsed ? "sidebar-collapsed" : "")">
-    <Sidebar Notes="_state.Notes"
-             Folders="_state.Folders"
+    <Sidebar Notes="_notes"
+             Folders="_folders"
              Tags="TagCounts"
              Filter="_filter"
-             Theme="_state.Theme"
+             Theme="_prefs.Theme"
+             CurrentUser="_currentUser"
              OnSelectFilter="HandleSelectFilter"
              OnNewNote="HandleNewNoteAsync"
              OnCreateFolder="HandleCreateFolderAsync"
@@ -18,14 +22,16 @@
              OnToggleTheme="HandleToggleThemeAsync"
              OnOpenSearch="OpenSearch"
              OnExportBackup="HandleExportBackupAsync"
-             OnImportBackup="HandleImportBackupAsync" />
+             OnImportBackup="HandleImportBackupAsync"
+             OnOpenAuth="OpenAuth"
+             OnSignOut="HandleSignOutAsync" />
 
     <NoteList Notes="VisibleNotes"
-              Folders="_state.Folders"
-              ActiveNoteId="_state.ActiveNoteId"
+              Folders="_folders"
+              ActiveNoteId="_prefs.ActiveNoteId"
               Filter="_filter"
               SearchQuery="@_searchQuery"
-              SortBy="_state.SortBy"
+              SortBy="_prefs.SortBy"
               SidebarCollapsed="_sidebarCollapsed"
               HiddenOnMobile="@(_mobileView == "editor")"
               OnToggleSidebar="ToggleSidebar"
@@ -36,60 +42,124 @@
               OnNewNote="HandleNewNoteAsync" />
 
     <NoteEditor Note="ActiveNote"
-                Folders="_state.Folders"
-                EditorMode="_state.EditorMode"
+                Folders="_folders"
+                EditorMode="_prefs.EditorMode"
                 SidebarCollapsed="_sidebarCollapsed"
                 HiddenOnMobile="@(_mobileView == "list")"
                 OnToggleSidebar="ToggleSidebar"
                 OnBackMobile="BackToListMobile"
                 OnChangeMode="HandleChangeModeAsync"
-                OnNoteMutated="PersistAsync"
+                OnNoteMutated="HandleNoteMutatedAsync"
                 OnTrashNote="HandleTrashNoteAsync"
                 OnRestoreNote="HandleRestoreNoteAsync"
                 OnDeleteForever="HandleDeleteForeverAsync"
                 OnNewNote="HandleNewNoteAsync" />
 
     <SearchPalette Open="_paletteOpen"
-                   Notes="_state.Notes"
+                   Notes="_notes"
                    OnClose="CloseSearch"
                    OnSelectNote="HandlePaletteSelectAsync" />
+
+    <AuthModal Open="_authOpen"
+               GuestNoteCount="@(_currentUser is null ? _notes.Count(n => !n.Trashed) : 0)"
+               OnClose="CloseAuth"
+               OnAuthenticated="HandleAuthenticatedAsync" />
 </div>
 
 @code {
-    private PersistedData _state = NoteHelpers.GetSeedData();
+    [CascadingParameter] private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private UserSummary? _currentUser;
+    private List<NoteItem> _notes = [];
+    private List<FolderItem> _folders = [];
+    private UiPreferences _prefs = new();
     private SidebarFilter _filter = new(SidebarFilterType.All);
     private string _searchQuery = "";
     private bool _sidebarCollapsed;
     private bool _paletteOpen;
+    private bool _authOpen;
     private string _mobileView = "list";
     private bool _initialized;
     private DotNetObjectReference<Home>? _selfRef;
+    private CancellationTokenSource? _saveCts;
 
     private List<NoteItem> VisibleNotes =>
         NoteHelpers.SortNotes(
-            NoteHelpers.FilterNotes(_state.Notes, _filter, _searchQuery),
-            _state.SortBy,
+            NoteHelpers.FilterNotes(_notes, _filter, _searchQuery),
+            _prefs.SortBy,
             _filter.Type != SidebarFilterType.Trash);
 
-    private List<TagCount> TagCounts => NoteHelpers.GetTagCounts(_state.Notes);
+    private List<TagCount> TagCounts => NoteHelpers.GetTagCounts(_notes);
 
     private NoteItem? ActiveNote =>
-        _state.Notes.FirstOrDefault(n => n.Id == _state.ActiveNoteId);
+        _notes.FirstOrDefault(n => n.Id == _prefs.ActiveNoteId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthStateTask is not null)
+        {
+            var authState = await AuthStateTask;
+            _currentUser = AuthService.GetUserSummary(authState.User);
+        }
+
+        if (_currentUser is not null)
+        {
+            _folders = await Repo.GetAllFoldersAsync(_currentUser.Id);
+            _notes = await Repo.GetAllNotesAsync(_currentUser.Id);
+            _prefs.ActiveNoteId = _notes.FirstOrDefault(n => !n.Trashed)?.Id;
+        }
+        else
+        {
+            // Prerender placeholder for Guest until localStorage loads on client
+            var seed = NoteHelpers.GetSeedData();
+            _folders = seed.Folders;
+            _notes = seed.Notes;
+            _prefs.ActiveNoteId = seed.ActiveNoteId;
+        }
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender && !_initialized)
         {
             _initialized = true;
-            _state = await Interop.LoadStateAsync();
-            await Interop.SetThemeAsync(_state.Theme);
+            var loadedPrefs = await Interop.LoadPreferencesAsync();
+            _prefs.Theme = loadedPrefs.Theme;
+            _prefs.EditorMode = loadedPrefs.EditorMode;
+            _prefs.SortBy = loadedPrefs.SortBy;
+
+            if (_currentUser is null)
+            {
+                var guest = await Interop.LoadGuestStateAsync();
+                _folders = guest.Folders;
+                _notes = guest.Notes;
+                _prefs.ActiveNoteId = guest.ActiveNoteId ?? _notes.FirstOrDefault(n => !n.Trashed)?.Id;
+            }
+            else if (!string.IsNullOrEmpty(loadedPrefs.ActiveNoteId) &&
+                     _notes.Any(n => n.Id == loadedPrefs.ActiveNoteId))
+            {
+                _prefs.ActiveNoteId = loadedPrefs.ActiveNoteId;
+            }
+
+            await Interop.SetThemeAsync(_prefs.Theme);
             _selfRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("justNotesInterop.registerShortcuts", _selfRef);
             StateHasChanged();
         }
     }
 
-    private Task PersistAsync() => Interop.SaveStateAsync(_state);
+    private Task SavePreferencesAsync() => Interop.SavePreferencesAsync(_prefs);
+
+    private Task SaveGuestAsync() =>
+        Interop.SaveGuestStateAsync(new PersistedData
+        {
+            Notes = _notes,
+            Folders = _folders,
+            ActiveNoteId = _prefs.ActiveNoteId,
+            Theme = _prefs.Theme,
+            EditorMode = _prefs.EditorMode,
+            SortBy = _prefs.SortBy
+        });
 
     private void ToggleSidebar() => _sidebarCollapsed = !_sidebarCollapsed;
 
@@ -98,6 +168,10 @@
     private void OpenSearch() => _paletteOpen = true;
 
     private void CloseSearch() => _paletteOpen = false;
+
+    private void OpenAuth() => _authOpen = true;
+
+    private void CloseAuth() => _authOpen = false;
 
     [JSInvokable]
     public void OnShortcutSearch()
@@ -121,9 +195,10 @@
 
     private async Task HandleSelectNoteAsync(string noteId)
     {
-        _state.ActiveNoteId = noteId;
+        _prefs.ActiveNoteId = noteId;
         _mobileView = "editor";
-        await PersistAsync();
+        await SavePreferencesAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private Task HandleSearchChange(string value)
@@ -134,109 +209,184 @@
 
     private Task HandleSortChangeAsync(SortBy sortBy)
     {
-        _state.SortBy = sortBy;
-        return PersistAsync();
+        _prefs.SortBy = sortBy;
+        return SavePreferencesAsync();
     }
 
     private Task HandleChangeModeAsync(EditorMode mode)
     {
-        _state.EditorMode = mode;
-        return PersistAsync();
+        _prefs.EditorMode = mode;
+        return SavePreferencesAsync();
     }
 
     private async Task HandleToggleThemeAsync()
     {
-        _state.Theme = _state.Theme == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
-        await Interop.SetThemeAsync(_state.Theme);
-        await PersistAsync();
+        _prefs.Theme = _prefs.Theme == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
+        await Interop.SetThemeAsync(_prefs.Theme);
+        await SavePreferencesAsync();
+    }
+
+    private async Task HandleNoteMutatedAsync()
+    {
+        var current = ActiveNote;
+        if (current is null) return;
+
+        _saveCts?.Cancel();
+        _saveCts?.Dispose();
+        _saveCts = new CancellationTokenSource();
+        var token = _saveCts.Token;
+
+        try
+        {
+            await Task.Delay(250, token);
+            if (_currentUser is not null)
+            {
+                await Repo.SaveNoteEntityAsync(_currentUser.Id, current, token);
+            }
+            else
+            {
+                await SaveGuestAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Debounced by a newer edit
+        }
     }
 
     private async Task HandleNewNoteAsync()
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var newNote = new NoteItem
+        NoteItem created;
+        if (_currentUser is not null)
         {
-            Id = NoteHelpers.CreateId("note"),
-            Title = "",
-            Content = "",
-            FolderId = _filter.Type == SidebarFilterType.Folder ? _filter.FolderId : null,
-            Tags = _filter.Type == SidebarFilterType.Tag && _filter.Tag is not null ? [_filter.Tag] : [],
-            Pinned = _filter.Type == SidebarFilterType.Pinned,
-            Trashed = false,
-            CreatedAt = now,
-            UpdatedAt = now
-        };
+            var dto = new NoteUpsertDto(
+                Title: "",
+                Content: "",
+                FolderId: _filter.Type == SidebarFilterType.Folder ? _filter.FolderId : null,
+                Tags: _filter.Type == SidebarFilterType.Tag && _filter.Tag is not null ? [_filter.Tag] : [],
+                Pinned: _filter.Type == SidebarFilterType.Pinned,
+                Trashed: false
+            );
+            created = await Repo.CreateNoteAsync(_currentUser.Id, dto);
+        }
+        else
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            created = new NoteItem
+            {
+                Id = NoteHelpers.CreateId("note"),
+                Title = "",
+                Content = "",
+                FolderId = _filter.Type == SidebarFilterType.Folder ? _filter.FolderId : null,
+                Tags = _filter.Type == SidebarFilterType.Tag && _filter.Tag is not null ? [_filter.Tag] : [],
+                Pinned = _filter.Type == SidebarFilterType.Pinned,
+                Trashed = false,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+        }
 
-        _state.Notes.Insert(0, newNote);
-        _state.ActiveNoteId = newNote.Id;
+        _notes.Insert(0, created);
+        _prefs.ActiveNoteId = created.Id;
         if (_filter.Type == SidebarFilterType.Trash)
         {
             _filter = new SidebarFilter(SidebarFilterType.All);
         }
         _mobileView = "editor";
-        await PersistAsync();
+        await SavePreferencesAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleTrashNoteAsync(string noteId)
     {
-        var note = _state.Notes.FirstOrDefault(n => n.Id == noteId);
-        if (note is null) return;
-        note.Trashed = true;
-        note.Pinned = false;
-        if (_state.ActiveNoteId == noteId)
+        if (_currentUser is not null && !await Repo.TrashNoteAsync(_currentUser.Id, noteId)) return;
+
+        var note = _notes.FirstOrDefault(n => n.Id == noteId);
+        if (note is not null)
         {
-            _state.ActiveNoteId = VisibleNotes.FirstOrDefault(n => n.Id != noteId)?.Id;
+            note.Trashed = true;
+            note.Pinned = false;
         }
-        await PersistAsync();
+        if (_prefs.ActiveNoteId == noteId)
+        {
+            _prefs.ActiveNoteId = VisibleNotes.FirstOrDefault(n => n.Id != noteId)?.Id;
+            await SavePreferencesAsync();
+        }
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleRestoreNoteAsync(string noteId)
     {
-        var note = _state.Notes.FirstOrDefault(n => n.Id == noteId);
-        if (note is null) return;
-        note.Trashed = false;
-        await PersistAsync();
+        if (_currentUser is not null && !await Repo.RestoreNoteAsync(_currentUser.Id, noteId)) return;
+
+        var note = _notes.FirstOrDefault(n => n.Id == noteId);
+        if (note is not null)
+        {
+            note.Trashed = false;
+        }
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleDeleteForeverAsync(string noteId)
     {
-        _state.Notes.RemoveAll(n => n.Id == noteId);
-        if (_state.ActiveNoteId == noteId)
+        if (_currentUser is not null && !await Repo.DeleteNoteForeverAsync(_currentUser.Id, noteId)) return;
+
+        _notes.RemoveAll(n => n.Id == noteId);
+        if (_prefs.ActiveNoteId == noteId)
         {
-            _state.ActiveNoteId = VisibleNotes.FirstOrDefault()?.Id;
+            _prefs.ActiveNoteId = VisibleNotes.FirstOrDefault()?.Id;
+            await SavePreferencesAsync();
         }
-        await PersistAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleEmptyTrashAsync()
     {
-        _state.Notes.RemoveAll(n => n.Trashed);
+        if (_currentUser is not null)
+        {
+            await Repo.EmptyTrashAsync(_currentUser.Id);
+        }
+        _notes.RemoveAll(n => n.Trashed);
         if (ActiveNote?.Trashed == true)
         {
-            _state.ActiveNoteId = null;
+            _prefs.ActiveNoteId = null;
+            await SavePreferencesAsync();
         }
-        await PersistAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleCreateFolderAsync(string name)
     {
-        var color = NoteHelpers.FolderColors[_state.Folders.Count % NoteHelpers.FolderColors.Length];
-        var folder = new FolderItem
+        FolderItem folder;
+        if (_currentUser is not null)
         {
-            Id = NoteHelpers.CreateId("fld"),
-            Name = name,
-            Color = color,
-            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        };
-        _state.Folders.Add(folder);
+            folder = await Repo.CreateFolderAsync(_currentUser.Id, name);
+        }
+        else
+        {
+            folder = new FolderItem
+            {
+                Id = NoteHelpers.CreateId("fld"),
+                Name = name.Trim(),
+                Color = NoteHelpers.FolderColors[_folders.Count % NoteHelpers.FolderColors.Length],
+                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            };
+        }
+
+        _folders.Add(folder);
         _filter = new SidebarFilter(SidebarFilterType.Folder, FolderId: folder.Id);
-        await PersistAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandleDeleteFolderAsync(string folderId)
     {
-        _state.Folders.RemoveAll(f => f.Id == folderId);
-        foreach (var note in _state.Notes.Where(n => n.FolderId == folderId))
+        if (_currentUser is not null)
+        {
+            await Repo.DeleteFolderAsync(_currentUser.Id, folderId);
+        }
+
+        _folders.RemoveAll(f => f.Id == folderId);
+        foreach (var note in _notes.Where(n => n.FolderId == folderId))
         {
             note.FolderId = null;
         }
@@ -244,33 +394,32 @@
         {
             _filter = new SidebarFilter(SidebarFilterType.All);
         }
-        await PersistAsync();
+        if (_currentUser is null) await SaveGuestAsync();
     }
 
     private async Task HandlePaletteSelectAsync(string noteId)
     {
         _filter = new SidebarFilter(SidebarFilterType.All);
-        _state.ActiveNoteId = noteId;
+        _prefs.ActiveNoteId = noteId;
         _mobileView = "editor";
-        await PersistAsync();
+        await SavePreferencesAsync();
     }
 
     private async Task HandleExportBackupAsync()
     {
-        var payload = JsonSerializer.Serialize(
-            new
-            {
-                notes = _state.Notes,
-                folders = _state.Folders,
-                exportedAt = DateTime.UtcNow.ToString("O")
-            },
+        var payload = _currentUser is not null
+            ? await Repo.ExportAllAsync(_currentUser.Id)
+            : new BackupPayloadDto(_notes, _folders, DateTime.UtcNow.ToString("O"));
+
+        var json = JsonSerializer.Serialize(
+            payload,
             new JsonSerializerOptions
             {
                 PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
                 WriteIndented = true
             });
         var dateStamp = DateTime.UtcNow.ToString("yyyy-MM-dd");
-        await Interop.DownloadFileAsync($"justnotes-backup-{dateStamp}.json", payload, "application/json;charset=utf-8");
+        await Interop.DownloadFileAsync($"justnotes-backup-{dateStamp}.json", json, "application/json;charset=utf-8");
     }
 
     private async Task HandleImportBackupAsync(IBrowserFile file)
@@ -278,16 +427,27 @@
         try
         {
             using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
-            var parsed = await JsonSerializer.DeserializeAsync<PersistedData>(
+            var parsed = await JsonSerializer.DeserializeAsync<BackupPayloadDto>(
                 stream,
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             if (parsed?.Notes is not null && parsed.Folders is not null)
             {
-                _state.Notes = parsed.Notes;
-                _state.Folders = parsed.Folders;
-                _state.ActiveNoteId = parsed.Notes.FirstOrDefault()?.Id;
+                if (_currentUser is not null)
+                {
+                    await Repo.ImportAllAsync(_currentUser.Id, parsed, replaceExisting: true);
+                    _folders = await Repo.GetAllFoldersAsync(_currentUser.Id);
+                    _notes = await Repo.GetAllNotesAsync(_currentUser.Id);
+                }
+                else
+                {
+                    _folders = parsed.Folders;
+                    _notes = parsed.Notes;
+                    await SaveGuestAsync();
+                }
+
+                _prefs.ActiveNoteId = _notes.FirstOrDefault()?.Id;
                 _filter = new SidebarFilter(SidebarFilterType.All);
-                await PersistAsync();
+                await SavePreferencesAsync();
             }
         }
         catch
@@ -296,8 +456,27 @@
         }
     }
 
+    private async Task HandleAuthenticatedAsync(bool syncGuestNotes)
+    {
+        if (syncGuestNotes)
+        {
+            await Interop.AuthPostAsync("/api/import?merge=true", new BackupPayloadDto(_notes, _folders));
+        }
+
+        _authOpen = false;
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+
+    private async Task HandleSignOutAsync()
+    {
+        await Interop.AuthPostAsync("/api/auth/logout");
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+
     public void Dispose()
     {
+        _saveCts?.Cancel();
+        _saveCts?.Dispose();
         _selfRef?.Dispose();
     }
 }

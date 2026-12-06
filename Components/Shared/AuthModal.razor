@@ -1,0 +1,140 @@
+@inject BrowserInteropService Interop
+
+@if (Open)
+{
+    <div class="modal-backdrop"
+         role="dialog"
+         aria-modal="true"
+         aria-label="Account authentication"
+         @onclick="OnClose">
+        <div class="auth-modal" @onclick:stopPropagation="true">
+            <div class="auth-modal-header">
+                <div>
+                    <h3 class="auth-modal-title">@(_isRegister ? "Create an account" : "Sign in to JustNotes")</h3>
+                    <p class="auth-modal-subtitle">
+                        @(_isRegister
+                            ? "Sync your notes to the database across sessions."
+                            : "Access your saved notes from the database.")
+                    </p>
+                </div>
+                <button type="button" class="icon-btn" @onclick="OnClose" aria-label="Close">
+                    <Icon Name="x" Size="16" />
+                </button>
+            </div>
+
+            <div class="auth-tabs" role="tablist">
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(!_isRegister)"
+                        class="auth-tab @(!_isRegister ? "active" : "")"
+                        @onclick="() => SwitchMode(false)">
+                    Sign In
+                </button>
+                <button type="button"
+                        role="tab"
+                        aria-selected="@_isRegister"
+                        class="auth-tab @(_isRegister ? "active" : "")"
+                        @onclick="() => SwitchMode(true)">
+                    Create Account
+                </button>
+            </div>
+
+            <form class="auth-form" @onsubmit="SubmitAsync">
+                @if (_isRegister)
+                {
+                    <label class="auth-field">
+                        <span>Display Name</span>
+                        <input type="text"
+                               placeholder="Alex"
+                               @bind="_displayName"
+                               autocomplete="name" />
+                    </label>
+                }
+
+                <label class="auth-field">
+                    <span>Email</span>
+                    <input type="email"
+                           placeholder="you@example.com"
+                           @bind="_email"
+                           required
+                           autocomplete="email" />
+                </label>
+
+                <label class="auth-field">
+                    <span>Password</span>
+                    <input type="password"
+                           placeholder="@(_isRegister ? "At least 6 characters" : "Your password")"
+                           @bind="_password"
+                           required
+                           autocomplete="@(_isRegister ? "new-password" : "current-password")" />
+                </label>
+
+                @if (GuestNoteCount > 0)
+                {
+                    <label class="auth-checkbox">
+                        <input type="checkbox" @bind="_syncGuestNotes" />
+                        <span>Also copy my @GuestNoteCount local guest @(GuestNoteCount == 1 ? "note" : "notes") into this account</span>
+                    </label>
+                }
+
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <div class="auth-error" role="alert">@_error</div>
+                }
+
+                <button type="submit" class="primary-btn" disabled="@_busy">
+                    @(_busy ? "Please wait..." : (_isRegister ? "Create Account" : "Sign In"))
+                </button>
+            </form>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public int GuestNoteCount { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<bool> OnAuthenticated { get; set; }
+
+    private bool _isRegister;
+    private string _displayName = "";
+    private string _email = "";
+    private string _password = "";
+    private bool _syncGuestNotes = true;
+    private string? _error;
+    private bool _busy;
+
+    private void SwitchMode(bool register)
+    {
+        _isRegister = register;
+        _error = null;
+    }
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        _busy = true;
+        try
+        {
+            var url = _isRegister ? "/api/auth/register" : "/api/auth/login";
+            object payload = _isRegister
+                ? new { email = _email, password = _password, displayName = _displayName }
+                : new { email = _email, password = _password };
+
+            var res = await Interop.AuthPostAsync(url, payload);
+            if (!res.Ok)
+            {
+                _error = res.Status == 401
+                    ? "Invalid email or password."
+                    : (res.Error ?? "Authentication failed.");
+                return;
+            }
+
+            await OnAuthenticated.InvokeAsync(_syncGuestNotes && GuestNoteCount > 0);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

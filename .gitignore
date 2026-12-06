@@ -9,6 +9,15 @@ obj/
 *.sln.docstates
 publish/
 
+# Local SQLite database
+*.db
+*.db-shm
+*.db-wal
+
+# Environment secrets
+.env
+.env.*
+
 # OS
 .DS_Store
 Thumbs.db
