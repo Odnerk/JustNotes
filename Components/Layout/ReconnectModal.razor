@@ -1,31 +1,56 @@
-﻿<script type="module" src="@Assets["Components/Layout/ReconnectModal.razor.js"]"></script>
+<script type="module" src="@Assets["Components/Layout/ReconnectModal.razor.js"]"></script>
 
 <dialog id="components-reconnect-modal" data-nosnippet>
     <div class="components-reconnect-container">
+        <div class="reconnect-brand">
+            <div class="reconnect-brand-mark">J</div>
+            <span class="reconnect-brand-name">JustNotes</span>
+        </div>
+
         <div class="components-rejoining-animation" aria-hidden="true">
             <div></div>
             <div></div>
         </div>
-        <p class="components-reconnect-first-attempt-visible">
-            Rejoining the server...
+
+        <p class="components-reconnect-first-attempt-visible reconnect-title">
+            Rejoining server...
         </p>
-        <p class="components-reconnect-repeated-attempt-visible">
-            Rejoin failed... trying again in <span id="components-seconds-to-next-attempt"></span> seconds.
+        <p class="components-reconnect-first-attempt-visible reconnect-subtitle">
+            Restoring your live session. Your notes are safe.
         </p>
-        <p class="components-reconnect-failed-visible">
-            Failed to rejoin.<br />Please retry or reload the page.
+
+        <p class="components-reconnect-repeated-attempt-visible reconnect-title">
+            Reconnecting...
         </p>
-        <button id="components-reconnect-button" class="components-reconnect-failed-visible">
-            Retry
+        <p class="components-reconnect-repeated-attempt-visible reconnect-subtitle">
+            Trying again in <span id="components-seconds-to-next-attempt"></span>s
+        </p>
+
+        <p class="components-reconnect-failed-visible reconnect-title">
+            Connection lost
+        </p>
+        <p class="components-reconnect-failed-visible reconnect-subtitle">
+            Unable to reach the server. Please retry or reload the page.
+        </p>
+        <button id="components-reconnect-button" class="components-reconnect-failed-visible reconnect-btn">
+            Retry Connection
         </button>
-        <p class="components-pause-visible">
-            The session has been paused by the server.
+
+        <p class="components-pause-visible reconnect-title">
+            Session paused
         </p>
-        <p class="components-resume-failed-visible">
-            Failed to resume the session.<br />Please retry or reload the page.
+        <p class="components-pause-visible reconnect-subtitle">
+            Your session was paused due to inactivity.
         </p>
-        <button id="components-resume-button" class="components-pause-visible components-resume-failed-visible">
-            Resume
+
+        <p class="components-resume-failed-visible reconnect-title">
+            Unable to resume
+        </p>
+        <p class="components-resume-failed-visible reconnect-subtitle">
+            Please resume or reload the page to continue.
+        </p>
+        <button id="components-resume-button" class="components-pause-visible components-resume-failed-visible reconnect-btn">
+            Resume Session
         </button>
     </div>
 </dialog>
