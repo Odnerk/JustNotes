@@ -13,7 +13,7 @@
              Folders="_folders"
              Tags="TagCounts"
              Filter="_filter"
-             Theme="_prefs.Theme"
+             Theme="_activeTheme"
              CurrentUser="_currentUser"
              OnSelectFilter="HandleSelectFilter"
              OnNewNote="HandleNewNoteAsync"
@@ -73,6 +73,7 @@
     private List<NoteItem> _notes = [];
     private List<FolderItem> _folders = [];
     private UiPreferences _prefs = new();
+    private ThemeMode _activeTheme = ThemeMode.Light;
     private SidebarFilter _filter = new(SidebarFilterType.All);
     private string _searchQuery = "";
     private bool _sidebarCollapsed;
@@ -141,7 +142,8 @@
                 _prefs.ActiveNoteId = loadedPrefs.ActiveNoteId;
             }
 
-            await Interop.SetThemeAsync(_prefs.Theme);
+            _activeTheme = _prefs.Theme ?? await Interop.GetSystemThemeAsync();
+            await Interop.SetThemeAsync(_activeTheme);
             _selfRef = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("justNotesInterop.registerShortcuts", _selfRef);
             StateHasChanged();
@@ -156,7 +158,7 @@
             Notes = _notes,
             Folders = _folders,
             ActiveNoteId = _prefs.ActiveNoteId,
-            Theme = _prefs.Theme,
+            Theme = _activeTheme,
             EditorMode = _prefs.EditorMode,
             SortBy = _prefs.SortBy
         });
@@ -221,8 +223,9 @@
 
     private async Task HandleToggleThemeAsync()
     {
-        _prefs.Theme = _prefs.Theme == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
-        await Interop.SetThemeAsync(_prefs.Theme);
+        _activeTheme = _activeTheme == ThemeMode.Light ? ThemeMode.Dark : ThemeMode.Light;
+        _prefs.Theme = _activeTheme;
+        await Interop.SetThemeAsync(_activeTheme);
         await SavePreferencesAsync();
     }
 

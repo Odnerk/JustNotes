@@ -7,7 +7,7 @@ namespace JustNotes.Services;
 public sealed class UiPreferences
 {
     public string? ActiveNoteId { get; set; }
-    public ThemeMode Theme { get; set; } = ThemeMode.Light;
+    public ThemeMode? Theme { get; set; }
     public EditorMode EditorMode { get; set; } = EditorMode.Split;
     public SortBy SortBy { get; set; } = SortBy.UpdatedAt;
 }
@@ -97,6 +97,19 @@ public sealed class BrowserInteropService(IJSRuntime js)
 
     public ValueTask<AuthFetchResult> AuthPostAsync(string url, object? payload = null) =>
         js.InvokeAsync<AuthFetchResult>("justNotesInterop.authRequest", url, payload);
+
+    public async Task<ThemeMode> GetSystemThemeAsync()
+    {
+        try
+        {
+            var isDark = await js.InvokeAsync<bool>("justNotesInterop.isSystemDarkMode");
+            return isDark ? ThemeMode.Dark : ThemeMode.Light;
+        }
+        catch
+        {
+            return ThemeMode.Light;
+        }
+    }
 
     public ValueTask SetThemeAsync(ThemeMode theme) =>
         js.InvokeVoidAsync("justNotesInterop.setTheme", theme == ThemeMode.Dark ? "dark" : "light");

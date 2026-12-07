@@ -6,6 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
     <title>JustNotes</title>
+    <script>
+        (function () {
+            try {
+                var raw = localStorage.getItem('justnotes.prefs.v1');
+                var prefs = raw ? JSON.parse(raw) : null;
+                var theme = prefs && (prefs.theme === 1 || prefs.theme === 'dark' || prefs.theme === 'Dark')
+                    ? 'dark'
+                    : (prefs && (prefs.theme === 0 || prefs.theme === 'light' || prefs.theme === 'Light')
+                        ? 'light'
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) {}
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

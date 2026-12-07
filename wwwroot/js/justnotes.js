@@ -19,6 +19,10 @@ window.justNotesInterop = {
     document.documentElement.setAttribute('data-theme', theme);
   },
 
+  isSystemDarkMode: function () {
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  },
+
   downloadTextFile: function (filename, content, mime) {
     const blob = new Blob([content], { type: mime || 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
