@@ -8,7 +8,11 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-<div class="app-shell @(_sidebarCollapsed ? "sidebar-collapsed" : "")">
+<div class="app-shell @(_sidebarCollapsed ? "sidebar-collapsed" : "") @(_mobileSidebarOpen ? "mobile-sidebar-open" : "")">
+    @if (_mobileSidebarOpen)
+    {
+        <div class="mobile-sidebar-backdrop" @onclick="CloseMobileSidebar"></div>
+    }
     <Sidebar Notes="_notes"
              Folders="_folders"
              Tags="TagCounts"
@@ -24,7 +28,8 @@
              OnExportBackup="HandleExportBackupAsync"
              OnImportBackup="HandleImportBackupAsync"
              OnOpenAuth="OpenAuth"
-             OnSignOut="HandleSignOutAsync" />
+             OnSignOut="HandleSignOutAsync"
+             OnCloseMobileSidebar="CloseMobileSidebar" />
 
     <NoteList Notes="VisibleNotes"
               Folders="_folders"
@@ -77,6 +82,7 @@
     private SidebarFilter _filter = new(SidebarFilterType.All);
     private string _searchQuery = "";
     private bool _sidebarCollapsed;
+    private bool _mobileSidebarOpen;
     private bool _paletteOpen;
     private bool _authOpen;
     private string _mobileView = "list";
@@ -163,15 +169,29 @@
             SortBy = _prefs.SortBy
         });
 
-    private void ToggleSidebar() => _sidebarCollapsed = !_sidebarCollapsed;
+    private void ToggleSidebar()
+    {
+        _sidebarCollapsed = !_sidebarCollapsed;
+        _mobileSidebarOpen = !_mobileSidebarOpen;
+    }
+
+    private void CloseMobileSidebar() => _mobileSidebarOpen = false;
 
     private void BackToListMobile() => _mobileView = "list";
 
-    private void OpenSearch() => _paletteOpen = true;
+    private void OpenSearch()
+    {
+        _mobileSidebarOpen = false;
+        _paletteOpen = true;
+    }
 
     private void CloseSearch() => _paletteOpen = false;
 
-    private void OpenAuth() => _authOpen = true;
+    private void OpenAuth()
+    {
+        _mobileSidebarOpen = false;
+        _authOpen = true;
+    }
 
     private void CloseAuth() => _authOpen = false;
 
@@ -193,6 +213,7 @@
     {
         _filter = nextFilter;
         _mobileView = "list";
+        _mobileSidebarOpen = false;
     }
 
     private async Task HandleSelectNoteAsync(string noteId)
@@ -227,6 +248,7 @@
         _prefs.Theme = _activeTheme;
         await Interop.SetThemeAsync(_activeTheme);
         await SavePreferencesAsync();
+        StateHasChanged();
     }
 
     private async Task HandleNoteMutatedAsync()

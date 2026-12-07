@@ -4,13 +4,22 @@
             <div class="brand-mark">J</div>
             <span class="brand-name">JustNotes</span>
         </div>
-        <button type="button"
-                class="icon-btn"
-                @onclick="OnToggleTheme"
-                title="@(Theme == ThemeMode.Light ? "Switch to dark mode" : "Switch to light mode")"
-                aria-label="Toggle color theme">
-            <Icon Name="@(Theme == ThemeMode.Light ? "moon" : "sun")" Size="16" />
-        </button>
+        <div style="display: flex; align-items: center; gap: 4px;">
+            <button type="button"
+                    class="icon-btn"
+                    @onclick="OnToggleTheme"
+                    title="@(Theme == ThemeMode.Light ? "Switch to dark mode" : "Switch to light mode")"
+                    aria-label="Toggle color theme">
+                <Icon Name="@(Theme == ThemeMode.Light ? "moon" : "sun")" Size="16" />
+            </button>
+            <button type="button"
+                    class="icon-btn mobile-close-sidebar"
+                    @onclick="OnCloseMobileSidebar"
+                    title="Close sidebar"
+                    aria-label="Close sidebar">
+                <Icon Name="x" Size="16" />
+            </button>
+        </div>
     </div>
 
     <button type="button" class="primary-btn" @onclick="OnNewNote">
@@ -150,7 +159,7 @@
                 </div>
                 <div class="account-meta">
                     <div class="account-name">Guest Mode</div>
-                    <div class="account-sub">Stored locally in browser</div>
+                    <div class="account-sub">Local browser storage</div>
                 </div>
             </div>
             <button type="button" class="btn-subtle" @onclick="OnOpenAuth">
@@ -217,6 +226,7 @@
     [Parameter] public EventCallback<IBrowserFile> OnImportBackup { get; set; }
     [Parameter] public EventCallback OnOpenAuth { get; set; }
     [Parameter] public EventCallback OnSignOut { get; set; }
+    [Parameter] public EventCallback OnCloseMobileSidebar { get; set; }
 
     private bool _addingFolder;
     private string _folderName = "";

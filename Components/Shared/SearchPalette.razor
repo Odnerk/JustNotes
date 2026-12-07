@@ -6,19 +6,21 @@
          role="dialog"
          aria-modal="true"
          aria-label="Quick search"
+         tabindex="-1"
+         @onkeydown="e => HandleKeyDown(e, matches)"
          @onclick="OnClose">
         <div class="palette" @onclick:stopPropagation="true">
             <div class="palette-input-row">
                 <span style="color: var(--text-muted); display: inline-flex;">
                     <Icon Name="search" Size="16" />
                 </span>
-                <input type="text"
+                <input @ref="_inputRef"
+                       type="text"
                        class="palette-input"
                        placeholder="Search notes by title, content, or #tag..."
                        value="@_query"
                        @oninput="HandleQueryInput"
-                       @onkeydown="e => HandleKeyDown(e, matches)"
-                       autofocus />
+                       @onkeydown="e => HandleKeyDown(e, matches)" />
                 <span class="kbd">Esc</span>
             </div>
 
@@ -73,6 +75,8 @@
     private string _query = "";
     private int _selectedIndex;
     private bool _wasOpen;
+    private bool _shouldFocus;
+    private ElementReference _inputRef;
 
     protected override void OnParametersSet()
     {
@@ -80,8 +84,25 @@
         {
             _query = "";
             _selectedIndex = 0;
+            _shouldFocus = true;
         }
         _wasOpen = Open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_shouldFocus && Open)
+        {
+            _shouldFocus = false;
+            try
+            {
+                await _inputRef.FocusAsync();
+            }
+            catch
+            {
+                // Ignore if element is not yet mounted
+            }
+        }
     }
 
     private List<NoteItem> GetMatches()

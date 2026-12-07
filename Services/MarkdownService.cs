@@ -95,10 +95,10 @@ public static partial class MarkdownService
             {
                 if (inOl) { sb.Append("</ol>"); inOl = false; }
                 if (!inUl) { sb.Append("<ul>"); inUl = true; }
-                var isChecked = taskMatch.Groups[2].Value.Equals("x", StringComparison.OrdinalIgnoreCase);
+                var isChecked = taskMatch.Groups[1].Value.Equals("x", StringComparison.OrdinalIgnoreCase);
                 var checkedAttr = isChecked ? " checked" : "";
                 var idx = checkboxIndex++;
-                var itemText = RenderInline(taskMatch.Groups[3].Value);
+                var itemText = RenderInline(taskMatch.Groups[2].Value);
                 sb.Append($"<li><input type=\"checkbox\" data-checkbox-index=\"{idx}\"{checkedAttr} /><span>{itemText}</span></li>");
                 continue;
             }

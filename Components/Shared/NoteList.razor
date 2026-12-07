@@ -3,16 +3,13 @@
     <div class="note-list-header">
         <div class="note-list-title-row">
             <div style="display: flex; align-items: center; gap: 6px;">
-                @if (SidebarCollapsed)
-                {
-                    <button type="button"
-                            class="icon-btn"
-                            @onclick="OnToggleSidebar"
-                            title="Show sidebar"
-                            aria-label="Show sidebar">
-                        <Icon Name="panel-left" Size="16" />
-                    </button>
-                }
+                <button type="button"
+                        class="icon-btn @(SidebarCollapsed ? "" : "mobile-only-btn")"
+                        @onclick="OnToggleSidebar"
+                        title="Toggle sidebar"
+                        aria-label="Toggle sidebar">
+                    <Icon Name="panel-left" Size="16" />
+                </button>
                 <h2 class="note-list-title">
                     @GetHeaderTitle()
                     <span class="note-list-count">@Notes.Count</span>
