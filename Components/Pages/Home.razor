@@ -61,7 +61,7 @@
                    OnSelectNote="HandlePaletteSelectAsync" />
 
     <AuthModal Open="_authOpen"
-               GuestNoteCount="@(_currentUser is null ? _notes.Count(n => !n.Trashed) : 0)"
+               GuestNoteCount="@(_currentUser is null ? CustomGuestNotes.Count : 0)"
                OnClose="CloseAuth"
                OnAuthenticated="HandleAuthenticatedAsync" />
 </div>
@@ -456,11 +456,28 @@
         }
     }
 
+    private List<NoteItem> CustomGuestNotes =>
+        _notes.Where(n => !n.Trashed && !NoteHelpers.IsUntouchedSampleNote(n)).ToList();
+
     private async Task HandleAuthenticatedAsync(bool syncGuestNotes)
     {
         if (syncGuestNotes)
         {
-            await Interop.AuthPostAsync("/api/import?merge=true", new BackupPayloadDto(_notes, _folders));
+            var notesToSync = CustomGuestNotes;
+            if (notesToSync.Count > 0)
+            {
+                var referencedFolderIds = notesToSync
+                    .Where(n => !string.IsNullOrEmpty(n.FolderId))
+                    .Select(n => n.FolderId!)
+                    .ToHashSet(StringComparer.Ordinal);
+
+                var foldersToSync = _folders
+                    .Where(f => !NoteHelpers.IsSampleFolder(f) || referencedFolderIds.Contains(f.Id))
+                    .ToList();
+
+                await Interop.AuthPostAsync("/api/import?merge=true", new BackupPayloadDto(notesToSync, foldersToSync));
+                await Interop.SaveGuestStateAsync(NoteHelpers.GetSeedData());
+            }
         }
 
         _authOpen = false;

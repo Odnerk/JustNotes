@@ -226,6 +226,30 @@ public static partial class NoteHelpers
         };
     }
 
+    private static readonly Lazy<Dictionary<string, NoteItem>> SeedNotesById = new(() =>
+        GetSeedData(0).Notes.ToDictionary(n => n.Id, StringComparer.Ordinal));
+
+    private static readonly HashSet<string> SampleFolderIds = new(StringComparer.Ordinal)
+    {
+        "fld_personal",
+        "fld_work",
+        "fld_ideas"
+    };
+
+    public static bool IsUntouchedSampleNote(NoteItem note)
+    {
+        if (!SeedNotesById.Value.TryGetValue(note.Id, out var sample))
+        {
+            return false;
+        }
+
+        return string.Equals(note.Title, sample.Title, StringComparison.Ordinal) &&
+               string.Equals(note.Content, sample.Content, StringComparison.Ordinal);
+    }
+
+    public static bool IsSampleFolder(FolderItem folder) =>
+        SampleFolderIds.Contains(folder.Id);
+
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
 
